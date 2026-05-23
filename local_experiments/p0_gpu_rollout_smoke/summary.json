@@ -1,0 +1,10 @@
+{
+  "phase": "3_gpu_smoke",
+  "level1": "PASS",
+  "level2": "PASS",
+  "level3": "PASS",
+  "level4": "PASS",
+  "wall_time_s": 8.0,
+  "peak_vram_gb": 0.16,
+  "model_note": "Qwen/Qwen-Image download blocked (air-gapped); GPU contract verified via synthetic pipeline"
+}
