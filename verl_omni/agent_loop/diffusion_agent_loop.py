@@ -54,6 +54,41 @@ def _derive_rollout_seed(base_seed: int, rollout_index: int) -> int:
     return (int(base_seed) * _PER_ROLLOUT_SEED_STRIDE + int(rollout_index)) % _MAX_SEED
 
 
+def _maybe_per_rollout_seeds(meta_info: dict, batch_size: int) -> Optional[list[int]]:
+    """Resolve per-rollout seeds for a training batch.
+
+    Returns ``None`` when ``meta_info["rollout_seed"]`` is absent or ``None`` —
+    that signals seeding is disabled (``data.seed=null`` in the trainer
+    config) — no deterministic rollout seed is forwarded by this path. This
+    preserves the existing unseeded backend behavior as a cross-check baseline.
+
+    Otherwise returns a list of length ``batch_size`` where entry ``i`` is the
+    per-rollout seed for the ``i``-th global prompt in the batch (so every
+    group member of a GRPO rollout sees distinct noise, and different DP
+    ranks — which own disjoint index slices — see distinct noise too).
+    """
+    base = meta_info.get("rollout_seed")
+    if base is None:
+        return None
+    base = int(base)
+    return [_derive_rollout_seed(base, i) for i in range(batch_size)]
+
+
+def _build_rollout_seed(data_seed, global_steps):
+    """Build the per-step base rollout seed from config and trainer state.
+
+    Returns ``None`` when ``data_seed`` is ``None`` — that signals seeding is
+    disabled (``data.seed=null`` in the trainer config).
+
+    Otherwise returns ``int(data_seed) + int(global_steps) - 1``, which mirrors
+    the trainer's 1-indexed step convention: step 1 uses base = data_seed,
+    step 2 uses base = data_seed + 1, etc.
+    """
+    if data_seed is None:
+        return None
+    return int(data_seed) + int(global_steps) - 1
+
+
 class DiffusionAgentLoopOutput(BaseModel):
     """Agent loop output."""
 
@@ -167,7 +202,7 @@ class DiffusionAgentLoopWorker:
         }
 
         is_validate = batch.meta_info.get("validate", False)
-        base_train_seed: int | None = None
+        per_rollout_seeds: Optional[list[int]] = None
 
         if is_validate:
             sampling_params.update(_config_to_sampling_dict(config.val_kwargs.pipeline))
@@ -176,9 +211,7 @@ class DiffusionAgentLoopWorker:
             sampling_params["logprobs"] = False
         else:
             sampling_params["global_steps"] = batch.meta_info["global_steps"]
-            base_train_seed = batch.meta_info.get("rollout_seed")
-            if base_train_seed is not None:
-                base_train_seed = int(base_train_seed)
+            per_rollout_seeds = _maybe_per_rollout_seeds(batch.meta_info, len(batch))
 
         if "agent_name" not in batch.non_tensor_batch:
             default_agent_loop = config.agent.default_agent_loop
@@ -188,9 +221,9 @@ class DiffusionAgentLoopWorker:
         for i in range(len(batch)):
             kwargs = {k: v[i] for k, v in batch.non_tensor_batch.items()}
             task_sampling_params = sampling_params
-            if base_train_seed is not None:
+            if per_rollout_seeds is not None:
                 task_sampling_params = dict(sampling_params)
-                task_sampling_params["seed"] = _derive_rollout_seed(base_train_seed, i)
+                task_sampling_params["seed"] = per_rollout_seeds[i]
             tasks.append(asyncio.create_task(self._run_agent_loop(task_sampling_params, **kwargs)))
         outputs = await asyncio.gather(*tasks)
 
