@@ -54,7 +54,11 @@ def _derive_rollout_seed(base_seed: int, rollout_index: int) -> int:
     return (int(base_seed) * _PER_ROLLOUT_SEED_STRIDE + int(rollout_index)) % _MAX_SEED
 
 
-def _maybe_per_rollout_seeds(meta_info: dict, batch_size: int) -> Optional[list[int]]:
+def _maybe_per_rollout_seeds(
+    meta_info: dict,
+    batch_size: int,
+    global_indices=None,
+) -> Optional[list[int]]:
     """Resolve per-rollout seeds for a training batch.
 
     Returns ``None`` when ``meta_info["rollout_seed"]`` is absent or ``None`` —
@@ -62,15 +66,24 @@ def _maybe_per_rollout_seeds(meta_info: dict, batch_size: int) -> Optional[list[
     config) — no deterministic rollout seed is forwarded by this path. This
     preserves the existing unseeded backend behavior as a cross-check baseline.
 
-    Otherwise returns a list of length ``batch_size`` where entry ``i`` is the
-    per-rollout seed for the ``i``-th global prompt in the batch (so every
-    group member of a GRPO rollout sees distinct noise, and different DP
-    ranks — which own disjoint index slices — see distinct noise too).
+    Otherwise returns a list where each entry is derived from the
+    corresponding element of ``global_indices`` (when provided) or from
+    ``range(batch_size)`` as a backward-compatible fallback.  Using explicit
+    global indices guarantees that DP workers operating on different chunks of
+    the expanded rollout batch derive globally unique seeds instead of
+    colliding on worker-local indices.
     """
+    if global_indices is not None and len(global_indices) != batch_size:
+        raise ValueError(
+            f"Expected {batch_size} global rollout indices, got {len(global_indices)}"
+        )
+
     base = meta_info.get("rollout_seed")
     if base is None:
         return None
     base = int(base)
+    if global_indices is not None:
+        return [_derive_rollout_seed(base, int(idx)) for idx in global_indices]
     return [_derive_rollout_seed(base, i) for i in range(batch_size)]
 
 
@@ -211,7 +224,10 @@ class DiffusionAgentLoopWorker:
             sampling_params["logprobs"] = False
         else:
             sampling_params["global_steps"] = batch.meta_info["global_steps"]
-            per_rollout_seeds = _maybe_per_rollout_seeds(batch.meta_info, len(batch))
+            global_indices = batch.non_tensor_batch.get("_rollout_seed_global_idx")
+            per_rollout_seeds = _maybe_per_rollout_seeds(
+                batch.meta_info, len(batch), global_indices,
+            )
 
         if "agent_name" not in batch.non_tensor_batch:
             default_agent_loop = config.agent.default_agent_loop

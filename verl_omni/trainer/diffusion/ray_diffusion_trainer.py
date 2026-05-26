@@ -883,6 +883,7 @@ class PolicyGradientRayTrainer(BaseRayDiffusionTrainer):
         """
         from omegaconf import OmegaConf
         from verl.utils.tracking import Tracking
+        from verl_omni.agent_loop.diffusion_agent_loop import _build_rollout_seed
 
         logger = Tracking(
             project_name=self.config.trainer.project_name,
@@ -959,6 +960,9 @@ class PolicyGradientRayTrainer(BaseRayDiffusionTrainer):
 
                 gen_batch_output = gen_batch.repeat(
                     repeat_times=self.config.actor_rollout_ref.rollout.n, interleave=True
+                )
+                gen_batch_output.non_tensor_batch["_rollout_seed_global_idx"] = np.arange(
+                    len(gen_batch_output), dtype=np.int64
                 )
 
                 is_last_step = self.global_steps >= self.total_training_steps
