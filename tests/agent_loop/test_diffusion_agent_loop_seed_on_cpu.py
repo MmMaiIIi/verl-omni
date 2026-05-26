@@ -37,6 +37,8 @@ verify the *actual* behaviour the trainer relies on:
   variance noise) across rollouts inside a single step.
 """
 
+import numpy as np
+import pytest
 import torch
 
 from verl_omni.agent_loop.diffusion_agent_loop import (
@@ -271,6 +273,25 @@ def test_enable_seed_accepts_numpy_int_like_base():
     helper must coerce them so the rollout adapter never receives a string."""
     seeds = _maybe_per_rollout_seeds({"rollout_seed": "42"}, batch_size=4)
     assert seeds == [_derive_rollout_seed(42, i) for i in range(4)]
+
+
+def test_enable_seed_uses_explicit_global_indices():
+    """Worker chunks must use expanded global row ids rather than local positions."""
+    global_indices = np.array([8, 9], dtype=np.int64)
+    seeds = _maybe_per_rollout_seeds({"rollout_seed": 42}, batch_size=2, global_indices=global_indices)
+    assert seeds == [_derive_rollout_seed(42, 8), _derive_rollout_seed(42, 9)]
+    assert seeds != [_derive_rollout_seed(42, 0), _derive_rollout_seed(42, 1)]
+
+
+@pytest.mark.parametrize("rollout_seed", [42, None])
+def test_global_indices_length_must_match_batch_size(rollout_seed):
+    """Malformed producer data must fail before either enabled or disabled rollout."""
+    with pytest.raises(ValueError, match="Expected 2 global rollout indices, got 1"):
+        _maybe_per_rollout_seeds(
+            {"rollout_seed": rollout_seed},
+            batch_size=2,
+            global_indices=np.array([8], dtype=np.int64),
+        )
 
 
 # ---------------------------------------------------------------------------
