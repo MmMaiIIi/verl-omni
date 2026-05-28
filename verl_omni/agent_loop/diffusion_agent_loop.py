@@ -170,7 +170,7 @@ class DiffusionAgentLoopWorker:
             sampling_params["global_steps"] = batch.meta_info["global_steps"]
             global_indices = batch.non_tensor_batch.get("_rollout_seed_global_idx")
             per_rollout_seeds = _maybe_per_rollout_seeds(
-                batch.meta_info, len(batch), global_indices,
+                batch.meta_info, len(batch), global_indices
             )
 
         if "agent_name" not in batch.non_tensor_batch:
